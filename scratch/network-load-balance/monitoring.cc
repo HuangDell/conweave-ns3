@@ -94,6 +94,7 @@ bool SimulationMonitor::OpenCoreOutputs() {
         if (config_.hrlb.enable) {
             fprintf(odin_output_, ",qp_key,sport,dport,lane");
         }
+        if (config_.cc.odin_update_on_inflight) fprintf(odin_output_, ",unsent_bytes");
         fprintf(odin_output_, "\n");
     }
     pfc_output_ = fopen(config_.io.pfc_output_file.c_str(), "w");
@@ -387,6 +388,10 @@ void SimulationMonitor::OdinTrace(SimulationMonitor* self, Ptr<RdmaQueuePair> qp
     if (self->config_.hrlb.enable) {
         uint64_t qp_key = RdmaHw::GetQpKey(qp->dip.Get(), qp->sport, qp->dport, qp->m_pg);
         fprintf(self->odin_output_, ",%lu,%u,%u,%u", qp_key, qp->sport, qp->dport, qp->m_v5_lane);
+    }
+    if (self->config_.cc.odin_update_on_inflight) {
+        const uint64_t unsent = qp->m_size >= qp->snd_nxt ? qp->m_size - qp->snd_nxt : 0;
+        fprintf(self->odin_output_, ",%lu", unsent);
     }
     fprintf(self->odin_output_, "\n");
 }

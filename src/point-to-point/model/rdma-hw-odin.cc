@@ -144,7 +144,11 @@ bool RdmaHw::ApplyIntFeedback(Ptr<RdmaQueuePair> qp, uint64_t key, uint64_t inte
     };
     event.control.psi = psi;
     event.control.tbo = tbo;
-    if (!qp->odin.active || !qp->GetBytesLeft()) return skip("no_unsent_data");
+    if (!qp->odin.active) return skip("no_unsent_data");
+    const bool has_unsent = qp->GetBytesLeft() > 0;
+    const bool has_work = has_unsent ||
+        (m_odinUpdateOnInflight && qp->m_persistent && qp->GetOnTheFly() > 0);
+    if (!has_work) return skip("no_unsent_data");
     if (now - qp->odin.last_update_ns < interval_ns) return skip("cooldown");
     if (!std::isfinite(psi) || psi <= 0) return skip("resource_zero_psi");
     auto& controller = m_nic[qp->odin.nic].odin;
@@ -152,7 +156,8 @@ bool RdmaHw::ApplyIntFeedback(Ptr<RdmaQueuePair> qp, uint64_t key, uint64_t inte
                           (m_odinCcScope == 2 && !qp->m_persistent);
     const uint64_t beta = in_scope ? m_odinBeta.GetBitRate() : 5000000;
     const double psi_floor = in_scope ? m_odinPsiFloor : 0.0;
-    const double alpha = in_scope && snapshot_rates ? m_odinPathAlignAlpha : 0.0;
+    // Alignment is defined over same-path QPs with unsent data.
+    const double alpha = in_scope && snapshot_rates && has_unsent ? m_odinPathAlignAlpha : 0.0;
     const uint64_t minimum = m_minRate.GetBitRate();
     const bool gate_active =
         m_odinGateInflight0 == 1 || (m_odinGateInflight0 == 2 && is_async_trigger);
@@ -283,7 +288,15 @@ bool RdmaHw::QueryOdinIntScore(const std::vector<OdinResourceKey>& resources, ui
 bool RdmaHw::TrySharedIntFeedback(Ptr<RdmaQueuePair> qp, uint64_t key, uint64_t ack_uid,
                                   const char* trigger, uint32_t seq, bool apply,
                                   const OdinRateSnapshot* snapshot_rates) {
-    if (!qp || !qp->odin.active || !qp->GetBytesLeft()) return false;
+    if (!qp || !qp->odin.active) return false;
+    const bool has_unsent = qp->GetBytesLeft() > 0;
+    const bool inflight_only = !has_unsent && m_odinUpdateOnInflight &&
+        qp->m_persistent && qp->GetOnTheFly() > 0;
+    if (!has_unsent && !inflight_only) return false;
+    // The candidate value column records the optional in-flight-only eligibility.
+    auto trace_candidate = [&](const char* reason) {
+        TraceInt("candidate", ack_uid, key, reason, OdinResourceKey(), 0, 0, 0, inflight_only);
+    };
     auto path = m_odinIntPaths.find(key);
     if (path == m_odinIntPaths.end()) return false;
     const uint64_t now = Simulator::Now().GetNanoSeconds();
@@ -299,7 +312,7 @@ bool RdmaHw::TrySharedIntFeedback(Ptr<RdmaQueuePair> qp, uint64_t key, uint64_t 
             blocked = reason;
     }
     if (!apply || blocked) {
-        TraceInt("candidate", ack_uid, key, blocked ? blocked : "all_ready");
+        trace_candidate(blocked ? blocked : "all_ready");
         return false;
     }
     OdinEvent event;
@@ -309,7 +322,7 @@ bool RdmaHw::TrySharedIntFeedback(Ptr<RdmaQueuePair> qp, uint64_t key, uint64_t 
     const bool is_async = std::strcmp(trigger, "self") != 0;
     const bool updated = ApplyIntFeedback(qp, key, m_odinIntMinUpdateNs, psi, tbo, event, is_async,
                                           snapshot_rates, ack_uid);
-    TraceInt("candidate", ack_uid, key, updated ? "update" : event.reason);
+    trace_candidate(updated ? "update" : event.reason);
     return updated;
 }
 

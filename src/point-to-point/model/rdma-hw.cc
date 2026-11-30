@@ -58,6 +58,9 @@ TypeId RdmaHw::GetTypeId(void) {
             .AddAttribute("OdinCcScope", "Odin shared INT tuning scope (all, foreground, background)",
                           UintegerValue(0), MakeUintegerAccessor(&RdmaHw::m_odinCcScope),
                           MakeUintegerChecker<uint32_t>(0, 2))
+            .AddAttribute("OdinUpdateOnInflight", "Allow INT updates on persistent QPs with only in-flight data",
+                          UintegerValue(0), MakeUintegerAccessor(&RdmaHw::m_odinUpdateOnInflight),
+                          MakeUintegerChecker<uint32_t>(0, 1))
             .AddTraceSource("OdinControl", "Synchronous Odin control/lifecycle audit",
                             MakeTraceSourceAccessor(&RdmaHw::m_traceOdin))
             .AddAttribute("CcMode", "which mode of DCQCN is running", UintegerValue(0),

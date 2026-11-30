@@ -71,6 +71,7 @@ class RdmaHw : public Object {
     bool m_odinAllowPersistent = false;
     uint32_t m_odinGateInflight0 = 0; // 0: off, 1: all, 2: async_only
     uint32_t m_odinIntShareMode = 0;
+    uint32_t m_odinUpdateOnInflight = 0;
     uint64_t m_odinIntMinUpdateNs = 8000, m_odinIntWindowNs = 8000;
     uint64_t m_odinIntFreshnessNs = 16000, m_odinIntProbeIntervalNs = 16000;
     uint64_t m_odinIntMaxRttNs = 0;

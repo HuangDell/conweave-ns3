@@ -7,7 +7,9 @@
 namespace nlb {
 
 bool HrlbConfig::ValidPhase2(uint32_t int_mode, bool periodic) const {
-    return dyn_depth_enable <= 1 && tail_drain_enable <= 1 && tail_int_guard <= 1 &&
+    return dyn_depth_enable <= 1 && cold_start_d1 <= 1 &&
+           (cold_start_d1 == 1 || dyn_depth_enable == 1) &&
+           tail_drain_enable <= 1 && tail_int_guard <= 1 &&
            std::isfinite(dyn_depth_ratio) && dyn_depth_ratio > 1.0 &&
            std::isfinite(tail_drain_eps) && tail_drain_eps >= 0.0 &&
            svc_ewma_alpha > 0.0 && svc_ewma_alpha <= 1.0 &&
@@ -39,6 +41,8 @@ bool LoadExperimentConfig(const std::string& path, ExperimentConfig* config) {
             conf >> config->cc.odin_resource_feedback;
         } else if (key == "ODIN_INT_SHARE_MODE") {
             conf >> config->cc.odin_int_share_mode;
+        } else if (key == "ODIN_UPDATE_ON_INFLIGHT") {
+            if (!(conf >> config->cc.odin_update_on_inflight)) return false;
         } else if (key == "ODIN_INT_MIN_UPDATE_NS") {
             conf >> config->cc.odin_int_min_update_ns;
         } else if (key == "ODIN_INT_WINDOW_NS") {
@@ -77,6 +81,8 @@ bool LoadExperimentConfig(const std::string& path, ExperimentConfig* config) {
             conf >> config->hrlb.bg_resource_feedback;
         } else if (key == "HRLB_DYN_DEPTH_ENABLE") {
             if (!(conf >> config->hrlb.dyn_depth_enable)) return false;
+        } else if (key == "HRLB_COLD_START_D1") {
+            if (!(conf >> config->hrlb.cold_start_d1)) return false;
         } else if (key == "HRLB_TAIL_DRAIN_ENABLE") {
             if (!(conf >> config->hrlb.tail_drain_enable)) return false;
         } else if (key == "HRLB_TAIL_INT_GUARD") {

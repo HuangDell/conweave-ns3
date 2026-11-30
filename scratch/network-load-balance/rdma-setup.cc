@@ -60,6 +60,7 @@ bool ConfigureSimulationDefaults(const ExperimentConfig& config) {
     if (!(cc.odin_psi_floor >= 0.0 && cc.odin_psi_floor < 1.0) ||
         !(cc.odin_path_align_alpha >= 0.0 && cc.odin_path_align_alpha <= 0.5) ||
         (cc.odin_psi_floor != 0.0 && !real_int) ||
+        cc.odin_update_on_inflight > 1 || (cc.odin_update_on_inflight && !real_int) ||
         (cc.odin_path_align_alpha != 0.0 && cc.odin_int_share_mode < 3) ||
         (cc.odin_cc_scope != "all" &&
          ((cc.odin_cc_scope != "fg_only" && cc.odin_cc_scope != "bg_only") ||
@@ -143,6 +144,7 @@ void InstallRdmaHosts(const ExperimentConfig& config, SimulationState& state, ui
         hardware->m_odinTraceFlowIds = config.monitoring.odin_log_flow_ids;
         hardware->m_odinAllowPersistent = config.hrlb.enable != 0;
         hardware->m_odinIntShareMode = config.cc.odin_int_share_mode;
+        hardware->SetAttribute("OdinUpdateOnInflight", UintegerValue(config.cc.odin_update_on_inflight));
         hardware->m_odinIntMinUpdateNs = config.cc.odin_int_min_update_ns;
         hardware->m_odinIntWindowNs = config.cc.odin_int_window_ns;
         hardware->m_odinIntFreshnessNs = config.cc.odin_int_freshness_ns;

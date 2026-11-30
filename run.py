@@ -415,6 +415,7 @@ def validate_physical_options(args):
 HRLB_CROSS_DEPTH_MODES = ('rel_self', 'rel_peer_avail', 'rel_cross')
 HRLB_PHASE2_OPTIONS = (
     ('dyn_depth_enable', 'HRLB_DYN_DEPTH_ENABLE', 'hrlb_dyn_depth', 0),
+    ('cold_start_d1', 'HRLB_COLD_START_D1', 'hrlb_cold_start_d1', 1),
     ('tail_drain_enable', 'HRLB_TAIL_DRAIN_ENABLE', 'hrlb_tail_drain', 0),
     ('tail_int_guard', 'HRLB_TAIL_INT_GUARD', 'hrlb_tail_int_guard', 0),
     ('dyn_depth_ratio', 'HRLB_DYN_DEPTH_RATIO', 'hrlb_dyn_depth_ratio', 1.5),
@@ -434,7 +435,8 @@ def validate_odin_options(args):
     seqbal = args.hrlb_policy == 'seqbal_int'
     actions = args.hrlb_dyn_depth or args.hrlb_tail_drain
     cross_depth = args.hrlb_dyn_depth_mode in HRLB_CROSS_DEPTH_MODES
-    if (not math.isfinite(args.hrlb_dyn_depth_ratio) or args.hrlb_dyn_depth_ratio <= 1 or
+    if ((not args.hrlb_cold_start_d1 and not args.hrlb_dyn_depth) or
+            not math.isfinite(args.hrlb_dyn_depth_ratio) or args.hrlb_dyn_depth_ratio <= 1 or
             not math.isfinite(args.hrlb_cross_dst_ratio) or args.hrlb_cross_dst_ratio <= 1 or
             (args.hrlb_cross_dst_ratio != 1.2 and
              not (cross_depth and args.hrlb_dyn_depth and args.hrlb_policy == 'wc' and
@@ -451,6 +453,8 @@ def validate_odin_options(args):
                           args.odin_resource_feedback or args.hrlb_depth != 2)) or
             (seqbal and (not args.hrlb_enable or args.odin_int_share_mode < 2 or args.hrlb_depth != 2))):
         raise ValueError('Invalid Phase 2 HRLB configuration')
+    if args.odin_update_on_inflight and not real_int:
+        raise ValueError('--odin-update-on-inflight requires extended INT')
     if args.hrlb_gate_inflight0 == 2 and not real_int:
         raise ValueError('--hrlb-gate-inflight0 2 requires extended INT ACK feedback')
     if not 0.0 <= args.odin_psi_floor < 1.0 or (args.odin_psi_floor and not real_int):
@@ -720,6 +724,7 @@ def main():
     parser.add_argument('--odin-resource-host', type=int, default=0)
     parser.add_argument('--odin-resource-destinations', default='1,2')
     parser.add_argument('--odin-int-share-mode', type=int, choices=range(5), default=0)
+    parser.add_argument('--odin-update-on-inflight', type=int, choices=(0, 1), default=0)
     parser.add_argument('--odin-int-min-update-ns', type=int, default=8000)
     parser.add_argument('--odin-int-window-ns', type=int, default=8000)
     parser.add_argument('--odin-int-freshness-ns', type=int, default=16000)
@@ -737,6 +742,7 @@ def main():
     parser.add_argument('--hrlb-chunk-bytes', type=int, default=64000)
     parser.add_argument('--hrlb-depth', type=int, default=2)
     parser.add_argument('--hrlb-dyn-depth', type=int, choices=(0, 1), default=0)
+    parser.add_argument('--hrlb-cold-start-d1', type=int, choices=(0, 1), default=1)
     parser.add_argument('--hrlb-tail-drain', type=int, choices=(0, 1), default=0)
     parser.add_argument('--hrlb-tail-int-guard', type=int, choices=(0, 1), default=0)
     parser.add_argument('--hrlb-dyn-depth-ratio', type=float, default=1.5)
@@ -1255,6 +1261,8 @@ def main():
         if args.odin_int_share_mode:
             for key in ('share_mode', 'min_update_ns', 'window_ns', 'freshness_ns', 'probe_interval_ns'):
                 config += f'ODIN_INT_{key.upper()} {getattr(args, "odin_int_" + key)}\n'
+        if args.odin_update_on_inflight:
+            config += 'ODIN_UPDATE_ON_INFLIGHT 1\n'
         if args.odin_int_audit:
             config += f'ODIN_INT_OUTPUT_FILE mix/output/{config_ID}/{config_ID}_out_odin_int.csv\n'
         if args.hrlb_enable:
@@ -1413,7 +1421,8 @@ def main():
             implementation='odin-paper-ns3-v1', eta=args.odin_eta, gamma=args.odin_gamma,
             beta_mbps=args.odin_beta_mbps, tbo_ratio=args.odin_tbo_ratio, log=args.odin_log,
             psi_floor=args.odin_psi_floor, path_align_alpha=args.odin_path_align_alpha,
-            cc_scope=args.odin_cc_scope, initial_u=1, initial_rate='nic_line_rate', active_until='final_ack',
+            cc_scope=args.odin_cc_scope, update_on_inflight=args.odin_update_on_inflight,
+            initial_u=1, initial_rate='nic_line_rate', active_until='final_ack',
             sample='current_queue_max_hop_no_extra_ewma', global_t=0)
         if args.odin_resource_feedback:
             manifest['config']['odin']['resource_feedback'] = dict(

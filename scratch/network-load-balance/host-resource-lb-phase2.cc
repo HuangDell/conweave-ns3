@@ -268,7 +268,7 @@ uint32_t HostResourceLb::ChoosePhase2Lane(MessageState& msg, uint64_t seq, const
             } else if (h.dyn_depth_mode == "rtt_abs") {
                 slow = tau[l] > h.dyn_depth_rtt_mult * base_rtt;
             }
-            if (!lane.has_tau_svc || slow) {
+            if ((h.cold_start_d1 && !lane.has_tau_svc) || slow) {
                 depth[l] = 1;
                 if (slots[l] >= 1) {
                     count(lane.has_tau_svc ? "measured_asym_depth_blocks" : "cold_start_depth_blocks");
