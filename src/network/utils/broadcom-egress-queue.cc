@@ -60,6 +60,7 @@ TypeId BEgressQueue::GetTypeId(void) {
 BEgressQueue::BEgressQueue() : Queue() {
     NS_LOG_FUNCTION_NOARGS();
     m_bytesInQueueTotal = 0;
+    m_rxBytes = 0;
     m_rrlast = 0;
     for (uint32_t i = 0; i < fCnt; i++) {
         m_bytesInQueue[i] = 0;
@@ -79,6 +80,7 @@ bool BEgressQueue::DoEnqueue(Ptr<Packet> p, uint32_t qIndex) {
         m_queues[qIndex]->Enqueue(p);
         m_bytesInQueueTotal += p->GetSize();
         m_bytesInQueue[qIndex] += p->GetSize();
+        m_rxBytes += p->GetSize();
     } else {
         std::cout << "Warning: BEgressQueue::DoEnqueue failes to enqueue and drop a packet" << std::endl;
         return false;
@@ -203,6 +205,7 @@ bool BEgressQueue::DoEnqueue(Ptr<Packet> p)  // for compatiability
         m_queues[qIndex]->Enqueue(p);
         m_bytesInQueueTotal += p->GetSize();
         m_bytesInQueue[qIndex] += p->GetSize();
+        m_rxBytes += p->GetSize();
     } else {
         return false;
     }
@@ -236,6 +239,11 @@ BEgressQueue::GetNBytes(uint32_t qIndex) const {
 uint32_t
 BEgressQueue::GetNBytesTotal() const {
     return m_bytesInQueueTotal;
+}
+
+uint64_t
+BEgressQueue::GetNBytesRxTotal() const {
+    return m_rxBytes;
 }
 
 uint32_t

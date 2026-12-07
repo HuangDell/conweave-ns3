@@ -176,6 +176,8 @@ cc_modes = {
     "timely": 7,
     "dctcp": 8,
     "odin": 9,
+    "powertcp": 10,
+    "powertcp_delay": 11,
 }
 
 lb_modes = {
@@ -539,7 +541,8 @@ def main():
 
     parser = argparse.ArgumentParser(description='run simulation')
     parser.add_argument('--cc', dest='cc', action='store',
-                        default='dcqcn', help="odin/hpcc/dcqcn/timely/dctcp (default: dcqcn)")
+                        default='dcqcn',
+                        help="odin/hpcc/powertcp/powertcp_delay/dcqcn/timely/dctcp (default: dcqcn)")
     parser.add_argument('--lb', dest='lb', action='store',
                         default='fecmp', help="fecmp/pecmp/drill/conga (default: fecmp)")
     parser.add_argument('--pfc', dest='pfc', action='store',
@@ -779,6 +782,14 @@ def main():
     parser.add_argument('--buffer-bytes', type=int, default=0,
                         help='Exact byte capacity; zero retains the legacy --buffer MiB setting')
     parser.add_argument('--min-rate-mbps', type=float, default=100.0)
+    parser.add_argument('--u-target', type=float, default=None,
+                        help='Override U_TARGET for INT-based CC (default: 0.95)')
+    parser.add_argument('--global-t', type=int, choices=[0, 1], default=None,
+                        help='Override GLOBAL_T (default: 0 for odin, 1 otherwise)')
+    parser.add_argument('--powertcp-gamma', type=float, default=-1.0,
+                        help='PowerTCP EWMA damping gamma (<0 uses 0.9 for INT, 0.7 for delay)')
+    parser.add_argument('--powertcp-ai-mbps', type=float, default=150.0,
+                        help='PowerTCP additive increase rate in Mbps (default: 150.0)')
     parser.add_argument('--odin-log-flow-ids', default='',
                         help='Optional comma-separated flow IDs; empty logs all QPs')
     parser.add_argument('--prepare-only', action='store_true',
@@ -786,6 +797,17 @@ def main():
     args = parser.parse_args()
     validate_physical_options(args)
     validate_odin_options(args)
+    if args.cc not in cc_modes:
+        raise ValueError("Unsupported --cc: {}".format(args.cc))
+    if args.u_target is not None and (not math.isfinite(args.u_target) or not 0 < args.u_target <= 1):
+        raise ValueError('--u-target must be in (0, 1]')
+    if not math.isfinite(args.powertcp_ai_mbps) or args.powertcp_ai_mbps < 0:
+        raise ValueError('--powertcp-ai-mbps must be finite and >= 0')
+    if not math.isfinite(args.powertcp_gamma) or (args.powertcp_gamma >= 0 and not 0 < args.powertcp_gamma <= 1):
+        raise ValueError('--powertcp-gamma must be <0 (auto) or in (0, 1]')
+    if args.cc not in ('powertcp', 'powertcp_delay') and (
+            args.powertcp_gamma >= 0 or args.powertcp_ai_mbps != 150.0):
+        raise ValueError('--powertcp-gamma and --powertcp-ai-mbps require --cc powertcp or powertcp_delay')
     if not os.path.exists(output_root):
         os.makedirs(output_root, exist_ok=True)
     if args.job_file and not args.flow_file:
@@ -1106,7 +1128,7 @@ def main():
     # By default, DCQCN uses no window (rate-based).
     has_win = 0
     var_win = 0
-    if (cc_mode in (3, 8, 9) or enforce_win == 1):  # HPCC or DCTCP or enforcement
+    if (cc_mode in (3, 8, 9, 10, 11) or enforce_win == 1):  # HPCC/DCTCP/Odin/PowerTCP or enforcement
         has_win = 1
         var_win = 1
         if enforce_win == 1:
@@ -1164,77 +1186,101 @@ def main():
         mi = 0
         int_multi = 1
         ewma_gain = 0.00390625
-
-        config = config_template.format(id=config_ID, topo=topo, flow_file=flow_file,
-                                        qlen_mon_start=qlen_mon_start, qlen_mon_end=qlen_mon_end, flowgen_start_time=flowgen_start_time,
-                                        flowgen_stop_time=flowgen_stop_time, sw_monitoring_interval=sw_monitoring_interval,
-                                        load=netload, buffer_size=buffer, lb_mode=lb_mode, cwh_tx_expiry_time=cwh_tx_expiry_time,
-                                        cwh_extra_reply_deadline=cwh_extra_reply_deadline, cwh_default_voq_waiting_time=cwh_default_voq_waiting_time,
-                                        cwh_path_pause_time=cwh_path_pause_time, cwh_extra_voq_flush_time=cwh_extra_voq_flush_time,
-                                        enabled_pfc=enabled_pfc, enabled_irn=enabled_irn,
-                                        cc_mode=cc_mode,
-                                        ai=ai, hai=hai, dctcp_ai=dctcp_ai,
-                                        has_win=has_win, var_win=var_win,
-                                        fast_react=fast_react, mi=mi, int_multi=int_multi, ewma_gain=ewma_gain,
-                                        kmax_map=kmax_map, kmin_map=kmin_map, pmax_map=pmax_map,
-                                        link_degrade=link_degrade,
-                                        link_degrade_direction=link_degrade_direction,
-                                        letflow_flowlet_timeout_us=args.letflow_flowlet_timeout_us,
-                                        sflowlet_weight_mode=sflowlet_weight_mode,
-                                        sflowlet_est_time_us=args.sflowlet_est_time_us,
-                                        sflowlet_ewma_beta=args.sflowlet_ewma_beta,
-                                        sflowlet_persist_windows=args.sflowlet_persist_windows,
-                                        sflowlet_degrade_ratio=args.sflowlet_degrade_ratio,
-                                        sflowlet_backlog_thresh_bytes=args.sflowlet_backlog_thresh_bytes,
-                                        sflowlet_flowlet_timeout_us=args.sflowlet_flowlet_timeout_us,
-                                        sflowlet_switch_log=args.sflowlet_switch_log,
-                                        sflowlet_ooo_log=args.sflowlet_ooo_log,
-                                        v5_nsub=args.v5_nsub,
-                                        v5_chunk_bytes=args.v5_chunk_bytes,
-                                        v5_size_gate_bytes=args.v5_size_gate_bytes,
-                                        v5_oracle_policy=args.v5_oracle_policy,
-                                        v5_policy=v5_policy,
-                                        v5_oracle_bad_spine=args.v5_oracle_bad_spine,
-                                        v5_chunk_commit_rate_gbps=args.v5_chunk_commit_rate_gbps,
-                                        v5_chunk_log=args.v5_chunk_log,
-                                        v5_qp_pool=args.v5_qp_pool,
-                                        v5_qp_pool_size=args.v5_qp_pool_size,
-                                        v5_wqe_log=args.v5_wqe_log,
-                                        v5_qp_state_log=args.v5_qp_state_log,
-                                        v5_estimator_enable=args.v5_estimator_enable,
-                                        v5_estimator_log=args.v5_estimator_log,
-                                        v5_estimator_stale_periods=args.v5_estimator_stale_periods,
-                                        v5_probe_period_us=args.v5_probe_period_us,
-                                        v5_probe_bytes=args.v5_probe_bytes,
-                                        v5_binary_hold_us=args.v5_binary_hold_us,
-                                        v5_seqbalance_phi_us=args.v5_seqbalance_phi_us,
-                                        host_sensing_enable=args.host_sensing_enable,
-                                        host_sensing_app_lanes=host_sensing_app_lanes,
-                                        host_sensing_target_app_id=args.host_sensing_target_app_id,
-                                        host_sensing_target_source=args.host_sensing_target_source,
-                                        host_sensing_target_destination=args.host_sensing_target_destination,
-                                        host_sensing_target_pg=args.host_sensing_target_pg,
-                                        host_sensing_target_lane=args.host_sensing_target_lane,
-                                        host_sensing_truth_node_a=host_sensing_truth_node_a,
-                                        host_sensing_truth_node_b=host_sensing_truth_node_b,
-                                        host_sensing_nominal_rate_bps=host_sensing_nominal_rate_bps,
-                                        host_sensing_delivery_window_us=args.host_sensing_delivery_window_us,
-                                        host_sensing_ewma_beta=args.host_sensing_ewma_beta,
-                                        host_sensing_probe_bytes=args.host_sensing_probe_bytes,
-                                        host_sensing_probe_period_us=args.host_sensing_probe_period_us,
-                                        host_sensing_probe_timeout_us=args.host_sensing_probe_timeout_us,
-                                        host_sensing_warmup_us=args.host_sensing_warmup_us,
-                                        host_sensing_min_baseline_samples=args.host_sensing_min_baseline_samples,
-                                        native_resource_log=args.native_resource_log,
-                                        native_qp_mechanism_log=args.native_qp_mechanism_log,
-                                        native_group_service_log=args.native_group_service_log,
-                                        conweave_causal_trace=args.conweave_causal_trace,
-                                        monitor_until_complete=args.monitor_until_complete,
-                                        native_diag_log=args.native_diag_log,
-                                        native_diag_interval_ns=args.native_diag_interval_ns,
-                                        random_seed=args.seed)
+    elif cc_mode in (3, 10, 11):  # HPCC / PowerTCP (INT) / theta-PowerTCP (delay)
+        ai = 50 * bw / 100
+        hai = 100 * bw / 100
+        dctcp_ai = 1000
+        fast_react = 1
+        mi = 5
+        int_multi = 1
+        ewma_gain = 0.00390625
+    elif cc_mode == 7:  # TIMELY
+        ai = 10 * bw / 25
+        hai = 25 * bw / 25
+        dctcp_ai = 1000
+        fast_react = 1
+        mi = 0
+        int_multi = 1
+        ewma_gain = 0.00390625
+    elif cc_mode == 8:  # DCTCP
+        ai = 10 * bw / 25
+        hai = 25 * bw / 25
+        dctcp_ai = 1000
+        fast_react = 0
+        mi = 0
+        int_multi = 1
+        ewma_gain = 0.0625
     else:
         raise ValueError("Configuration generation is not implemented for cc:{}".format(args.cc))
+
+    config = config_template.format(id=config_ID, topo=topo, flow_file=flow_file,
+                                    qlen_mon_start=qlen_mon_start, qlen_mon_end=qlen_mon_end, flowgen_start_time=flowgen_start_time,
+                                    flowgen_stop_time=flowgen_stop_time, sw_monitoring_interval=sw_monitoring_interval,
+                                    load=netload, buffer_size=buffer, lb_mode=lb_mode, cwh_tx_expiry_time=cwh_tx_expiry_time,
+                                    cwh_extra_reply_deadline=cwh_extra_reply_deadline, cwh_default_voq_waiting_time=cwh_default_voq_waiting_time,
+                                    cwh_path_pause_time=cwh_path_pause_time, cwh_extra_voq_flush_time=cwh_extra_voq_flush_time,
+                                    enabled_pfc=enabled_pfc, enabled_irn=enabled_irn,
+                                    cc_mode=cc_mode,
+                                    ai=ai, hai=hai, dctcp_ai=dctcp_ai,
+                                    has_win=has_win, var_win=var_win,
+                                    fast_react=fast_react, mi=mi, int_multi=int_multi, ewma_gain=ewma_gain,
+                                    kmax_map=kmax_map, kmin_map=kmin_map, pmax_map=pmax_map,
+                                    link_degrade=link_degrade,
+                                    link_degrade_direction=link_degrade_direction,
+                                    letflow_flowlet_timeout_us=args.letflow_flowlet_timeout_us,
+                                    sflowlet_weight_mode=sflowlet_weight_mode,
+                                    sflowlet_est_time_us=args.sflowlet_est_time_us,
+                                    sflowlet_ewma_beta=args.sflowlet_ewma_beta,
+                                    sflowlet_persist_windows=args.sflowlet_persist_windows,
+                                    sflowlet_degrade_ratio=args.sflowlet_degrade_ratio,
+                                    sflowlet_backlog_thresh_bytes=args.sflowlet_backlog_thresh_bytes,
+                                    sflowlet_flowlet_timeout_us=args.sflowlet_flowlet_timeout_us,
+                                    sflowlet_switch_log=args.sflowlet_switch_log,
+                                    sflowlet_ooo_log=args.sflowlet_ooo_log,
+                                    v5_nsub=args.v5_nsub,
+                                    v5_chunk_bytes=args.v5_chunk_bytes,
+                                    v5_size_gate_bytes=args.v5_size_gate_bytes,
+                                    v5_oracle_policy=args.v5_oracle_policy,
+                                    v5_policy=v5_policy,
+                                    v5_oracle_bad_spine=args.v5_oracle_bad_spine,
+                                    v5_chunk_commit_rate_gbps=args.v5_chunk_commit_rate_gbps,
+                                    v5_chunk_log=args.v5_chunk_log,
+                                    v5_qp_pool=args.v5_qp_pool,
+                                    v5_qp_pool_size=args.v5_qp_pool_size,
+                                    v5_wqe_log=args.v5_wqe_log,
+                                    v5_qp_state_log=args.v5_qp_state_log,
+                                    v5_estimator_enable=args.v5_estimator_enable,
+                                    v5_estimator_log=args.v5_estimator_log,
+                                    v5_estimator_stale_periods=args.v5_estimator_stale_periods,
+                                    v5_probe_period_us=args.v5_probe_period_us,
+                                    v5_probe_bytes=args.v5_probe_bytes,
+                                    v5_binary_hold_us=args.v5_binary_hold_us,
+                                    v5_seqbalance_phi_us=args.v5_seqbalance_phi_us,
+                                    host_sensing_enable=args.host_sensing_enable,
+                                    host_sensing_app_lanes=host_sensing_app_lanes,
+                                    host_sensing_target_app_id=args.host_sensing_target_app_id,
+                                    host_sensing_target_source=args.host_sensing_target_source,
+                                    host_sensing_target_destination=args.host_sensing_target_destination,
+                                    host_sensing_target_pg=args.host_sensing_target_pg,
+                                    host_sensing_target_lane=args.host_sensing_target_lane,
+                                    host_sensing_truth_node_a=host_sensing_truth_node_a,
+                                    host_sensing_truth_node_b=host_sensing_truth_node_b,
+                                    host_sensing_nominal_rate_bps=host_sensing_nominal_rate_bps,
+                                    host_sensing_delivery_window_us=args.host_sensing_delivery_window_us,
+                                    host_sensing_ewma_beta=args.host_sensing_ewma_beta,
+                                    host_sensing_probe_bytes=args.host_sensing_probe_bytes,
+                                    host_sensing_probe_period_us=args.host_sensing_probe_period_us,
+                                    host_sensing_probe_timeout_us=args.host_sensing_probe_timeout_us,
+                                    host_sensing_warmup_us=args.host_sensing_warmup_us,
+                                    host_sensing_min_baseline_samples=args.host_sensing_min_baseline_samples,
+                                    native_resource_log=args.native_resource_log,
+                                    native_qp_mechanism_log=args.native_qp_mechanism_log,
+                                    native_group_service_log=args.native_group_service_log,
+                                    conweave_causal_trace=args.conweave_causal_trace,
+                                    monitor_until_complete=args.monitor_until_complete,
+                                    native_diag_log=args.native_diag_log,
+                                    native_diag_interval_ns=args.native_diag_interval_ns,
+                                    random_seed=args.seed)
 
     if args.cc == 'odin':
         config = config.replace('GLOBAL_T 1\n', 'GLOBAL_T 0\n')
@@ -1311,6 +1357,17 @@ def main():
                     f"HRLB_COORD_HEALTHY_GUARD {args.hrlb_coord_healthy_guard}\n"
                     f"HRLB_DECISION_DEDUP {args.hrlb_decision_dedup}\n"
                 )
+
+    if args.cc in ('powertcp', 'powertcp_delay'):
+        default_gamma = 0.9 if args.cc == 'powertcp' else 0.7
+        effective_gamma = default_gamma if args.powertcp_gamma < 0 else args.powertcp_gamma
+        config += f"POWERTCP_GAMMA {effective_gamma}\nPOWERTCP_AI {args.powertcp_ai_mbps}Mb/s\n"
+
+    if args.u_target is not None:
+        config = config.replace('U_TARGET 0.95\n', f'U_TARGET {args.u_target}\n')
+    if args.global_t is not None:
+        config = config.replace('GLOBAL_T 1\n', f'GLOBAL_T {args.global_t}\n').replace(
+            'GLOBAL_T 0\n', f'GLOBAL_T {args.global_t}\n')
 
     config = config.replace('PACKET_PAYLOAD_SIZE 1000\n',
                             f'PACKET_PAYLOAD_SIZE {args.packet_payload_bytes}\n')

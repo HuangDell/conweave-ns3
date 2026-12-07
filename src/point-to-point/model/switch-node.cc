@@ -17,6 +17,7 @@
 #include "ns3/uinteger.h"
 #include "ppp-header.h"
 #include "qbb-net-device.h"
+#include "rdma-queue-pair.h"
 #include "odin-int-tag.h"
 #include <cstring>
 
@@ -445,6 +446,9 @@ void SwitchNode::SwitchNotifyDequeue(uint32_t ifIndex, uint32_t qIndex, Ptr<Pack
             }
             if (m_ccMode == 3 || m_ccMode == 9) {  // HPCC / Odin
                 ih->PushHop(Simulator::Now().GetTimeStep(), m_txBytes[ifIndex],
+                            dev->GetQueue()->GetNBytesTotal(), dev->GetDataRate().GetBitRate());
+            } else if (m_ccMode == CC_MODE_POWERTCP) {  // PowerTCP-INT
+                ih->PushHop(Simulator::Now().GetTimeStep(), dev->GetQueue()->GetNBytesRxTotal(),
                             dev->GetQueue()->GetNBytesTotal(), dev->GetDataRate().GetBitRate());
             }
         }

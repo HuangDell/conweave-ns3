@@ -12,6 +12,7 @@
 
 #include <climits> /* for CHAR_BIT */
 #include <deque>
+#include <map>
 #include <vector>
 
 #define BITMASK(b) (1 << ((b) % CHAR_BIT))
@@ -31,6 +32,8 @@ enum CcMode {
     CC_MODE_TIMELY = 7,
     CC_MODE_DCTCP = 8,
     CC_MODE_ODIN = 9,
+    CC_MODE_POWERTCP = 10,
+    CC_MODE_POWERTCP_DELAY = 11,
     CC_MODE_UNDEFINED = 0,
 };
 
@@ -151,6 +154,17 @@ class RdmaQueuePair : public Object {
         uint32_t m_ecnCnt;
         uint32_t m_batchSizeOfAlpha;
     } dctcp;
+    struct {
+        bool enabled;
+        bool sampled;
+        uint64_t m_lastUpdateSeq;
+        DataRate m_curRate;
+        IntHop hop[IntHeader::maxHop];
+        double u;
+        double prevRtt;
+        double prevCompletion;
+        std::map<uint64_t, uint64_t> sent_time_ns;
+    } power;
 
     struct {
         bool m_enabled;

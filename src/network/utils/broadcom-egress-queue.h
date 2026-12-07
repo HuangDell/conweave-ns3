@@ -42,6 +42,7 @@ namespace ns3 {
 		Ptr<Packet> DequeueRR(bool paused[]);
 		uint32_t GetNBytes(uint32_t qIndex) const;
 		uint32_t GetNBytesTotal() const;
+		uint64_t GetNBytesRxTotal() const;
 		uint32_t GetLastQueue();
 
 		TracedCallback<Ptr<const Packet>, uint32_t> m_traceBeqEnqueue;
@@ -59,6 +60,7 @@ namespace ns3 {
 		double m_maxBytes; //total bytes limit
 		uint32_t m_bytesInQueue[fCnt];
 		uint32_t m_bytesInQueueTotal;
+		uint64_t m_rxBytes;
 		uint32_t m_rrlast;
 		uint32_t m_qlast;
 		std::vector<Ptr<Queue> > m_queues; // uc queues

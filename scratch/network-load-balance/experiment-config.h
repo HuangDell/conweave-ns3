@@ -178,6 +178,8 @@ struct CongestionControlConfig {
     std::string rate_hai;
     std::string min_rate = "100Mb/s";
     std::string dctcp_rate_ai = "1000Mb/s";
+    double powertcp_gamma = -1.0;
+    std::string powertcp_ai = "150Mb/s";
 
     bool clamp_target_rate = false;
     bool l2_back_to_zero = false;

@@ -8,6 +8,7 @@
 #include <ns3/udp-header.h>
 #include <ns3/uinteger.h>
 
+#include <cstring>
 #include <limits>
 
 #include "ns3/ppp-header.h"
@@ -69,6 +70,15 @@ RdmaQueuePair::RdmaQueuePair(uint16_t pg, Ipv4Address _sip, Ipv4Address _dip, ui
     dctcp.m_alpha = 1;
     dctcp.m_ecnCnt = 0;
     dctcp.m_batchSizeOfAlpha = 0;
+
+    power.enabled = false;
+    power.sampled = false;
+    power.m_lastUpdateSeq = 0;
+    power.m_curRate = 0;
+    std::memset(power.hop, 0, sizeof(power.hop));
+    power.u = 1.0;
+    power.prevRtt = 0.0;
+    power.prevCompletion = 0.0;
 
     irn.m_enabled = false;
     irn.m_highest_ack = 0;
@@ -202,6 +212,15 @@ bool RdmaQueuePair::IsWinBound() {
 uint64_t RdmaQueuePair::GetWin() {
     if (m_win == 0) return 0;
     uint64_t w;
+    if (power.enabled) {
+        if (m_var_win) {
+            w = static_cast<uint64_t>(m_rate.GetBitRate() * m_baseRtt * 1e-9 / 8.0);
+            if (w == 0) w = 1;  // must > 0
+        } else {
+            w = m_win;
+        }
+        return w;
+    }
     if (m_var_win) {
         w = m_win * m_rate.GetBitRate() / m_max_rate.GetBitRate();
         if (w == 0) w = 1;  // must > 0

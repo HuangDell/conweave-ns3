@@ -590,6 +590,12 @@ bool LoadExperimentConfig(const std::string& path, ExperimentConfig* config) {
         } else if (key == "DCTCP_RATE_AI") {
             conf >> config->cc.dctcp_rate_ai;
             std::cerr << "DCTCP_RATE_AI\t\t\t\t" << config->cc.dctcp_rate_ai << "\n";
+        } else if (key == "POWERTCP_GAMMA") {
+            conf >> config->cc.powertcp_gamma;
+            std::cerr << "POWERTCP_GAMMA\t\t\t\t" << config->cc.powertcp_gamma << "\n";
+        } else if (key == "POWERTCP_AI") {
+            conf >> config->cc.powertcp_ai;
+            std::cerr << "POWERTCP_AI\t\t\t\t" << config->cc.powertcp_ai << "\n";
         } else if (key == "PFC_OUTPUT_FILE") {
             conf >> config->io.pfc_output_file;
             std::cerr << "PFC_OUTPUT_FILE\t\t\t\t" << config->io.pfc_output_file << '\n';

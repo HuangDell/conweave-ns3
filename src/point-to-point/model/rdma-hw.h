@@ -296,6 +296,15 @@ class RdmaHw : public Object {
     void HandleAckDctcp(Ptr<RdmaQueuePair> qp, Ptr<Packet> p, CustomHeader &ch);
 
     /**********************
+     * PowerTCP / theta-PowerTCP
+     *********************/
+    double m_powerTcpGamma;
+    DataRate m_powerTcpAi;
+    void HandleAckPower(Ptr<RdmaQueuePair> qp, Ptr<Packet> p, CustomHeader &ch);
+    void UpdateRatePower(Ptr<RdmaQueuePair> qp, Ptr<Packet> p, CustomHeader &ch, bool fast_react);
+    void FastReactPower(Ptr<RdmaQueuePair> qp, Ptr<Packet> p, CustomHeader &ch);
+
+    /**********************
      * IRN
      *********************/
     bool m_irn;

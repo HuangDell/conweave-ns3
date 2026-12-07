@@ -109,7 +109,8 @@ bool ConfigureSimulationDefaults(const ExperimentConfig& config) {
         IntHeader::mode = IntHeader::INT_WITH_RES_ID;
     } else if (config.cc.mode == 7) {
         IntHeader::mode = 1;
-    } else if (config.cc.mode == 3 || config.cc.mode == CC_MODE_ODIN) {
+    } else if (config.cc.mode == 3 || config.cc.mode == CC_MODE_ODIN ||
+               config.cc.mode == CC_MODE_POWERTCP) {
         IntHeader::mode = 0;
     } else {
         IntHeader::mode = 5;
@@ -174,6 +175,8 @@ void InstallRdmaHosts(const ExperimentConfig& config, SimulationState& state, ui
         hardware->SetAttribute("TargetUtil", DoubleValue(config.cc.u_target));
         hardware->SetAttribute("RateBound", BooleanValue(config.cc.rate_bound));
         hardware->SetAttribute("DctcpRateAI", DataRateValue(DataRate(config.cc.dctcp_rate_ai)));
+        hardware->SetAttribute("PowerTcpGamma", DoubleValue(config.cc.powertcp_gamma));
+        hardware->SetAttribute("PowerTcpAi", DataRateValue(DataRate(config.cc.powertcp_ai)));
         hardware->SetAttribute("IrnEnable", BooleanValue(config.cc.enable_irn));
         hardware->SetAttribute("IrnRtoHigh", TimeValue(MicroSeconds(320)));
         hardware->SetAttribute("IrnRtoLow", TimeValue(MicroSeconds(100)));

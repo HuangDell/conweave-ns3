@@ -143,6 +143,13 @@ TypeId RdmaHw::GetTypeId(void) {
             .AddAttribute("DctcpRateAI", "DCTCP's Rate increment unit in AI period",
                           DataRateValue(DataRate("1000Mb/s")),
                           MakeDataRateAccessor(&RdmaHw::m_dctcp_rai), MakeDataRateChecker())
+            .AddAttribute("PowerTcpGamma",
+                          "PowerTCP EWMA damping gamma (<0 uses 0.9 for INT, 0.7 for delay)",
+                          DoubleValue(-1.0), MakeDoubleAccessor(&RdmaHw::m_powerTcpGamma),
+                          MakeDoubleChecker<double>())
+            .AddAttribute("PowerTcpAi", "PowerTCP additive increase rate",
+                          DataRateValue(DataRate("150Mb/s")),
+                          MakeDataRateAccessor(&RdmaHw::m_powerTcpAi), MakeDataRateChecker())
             .AddAttribute("IrnEnable", "Enable IRN", BooleanValue(false),
                           MakeBooleanAccessor(&RdmaHw::m_irn), MakeBooleanChecker())
             .AddAttribute("IrnRtoLow", "Low RTO for IRN", TimeValue(MicroSeconds(454)),
@@ -257,6 +264,11 @@ void RdmaHw::RegisterQueuePair(Ptr<RdmaQueuePair> qp, bool notify_nic) {
         }
     } else if (m_cc_mode == 7) {
         qp->tmly.m_curRate = m_bps;
+    } else if (m_cc_mode == CC_MODE_POWERTCP || m_cc_mode == CC_MODE_POWERTCP_DELAY) {
+        qp->power.enabled = true;
+        qp->power.m_curRate = m_bps;
+        qp->power.prevRtt = static_cast<double>(qp->m_baseRtt);
+        qp->power.prevCompletion = static_cast<double>(Simulator::Now().GetNanoSeconds());
     }
 
     if (m_cc_mode == CC_MODE_ODIN) {
@@ -634,6 +646,11 @@ int RdmaHw::ReceiveCnp(Ptr<Packet> p, CustomHeader &ch) {
             }
         } else if (m_cc_mode == 7) {
             qp->tmly.m_curRate = dev->GetDataRate();
+        } else if (m_cc_mode == CC_MODE_POWERTCP || m_cc_mode == CC_MODE_POWERTCP_DELAY) {
+            qp->power.enabled = true;
+            qp->power.m_curRate = dev->GetDataRate();
+            qp->power.prevRtt = static_cast<double>(qp->m_baseRtt);
+            qp->power.prevCompletion = static_cast<double>(Simulator::Now().GetNanoSeconds());
         }
     }
     return 0;
@@ -785,6 +802,8 @@ int RdmaHw::ReceiveAck(Ptr<Packet> p, CustomHeader &ch) {
         HandleAckTimely(qp, p, ch);
     } else if (m_cc_mode == 8) {
         HandleAckDctcp(qp, p, ch);
+    } else if (m_cc_mode == CC_MODE_POWERTCP || m_cc_mode == CC_MODE_POWERTCP_DELAY) {
+        HandleAckPower(qp, p, ch);
     }
     // ACK may advance the on-the-fly window, allowing more packets to send
     dev->TriggerTransmit();
@@ -1137,6 +1156,9 @@ Ptr<Packet> RdmaHw::GetNxtPacket(Ptr<RdmaQueuePair> qp) {
 void RdmaHw::PktSent(Ptr<RdmaQueuePair> qp, Ptr<Packet> pkt, Time interframeGap) {
     int64_t odin_previous_avail = qp->m_nextAvail.GetNanoSeconds();
     qp->lastPktSize = pkt->GetSize();
+    if (m_cc_mode == CC_MODE_POWERTCP_DELAY) {
+        qp->power.sent_time_ns[qp->snd_nxt] = Simulator::Now().GetNanoSeconds();
+    }
     UpdateNextAvail(qp, interframeGap, pkt->GetSize());
     if (m_cc_mode == CC_MODE_ODIN) {
         OdinEvent event;
@@ -1666,6 +1688,173 @@ void RdmaHw::HandleAckDctcp(Ptr<RdmaQueuePair> qp, Ptr<Packet> p, CustomHeader &
     // additive inc
     if (qp->dctcp.m_caState == 0 && new_batch)
         qp->m_rate = std::min(qp->m_max_rate, qp->m_rate + m_dctcp_rai);
+}
+
+/**********************
+ * PowerTCP (INT) and theta-PowerTCP (delay)
+ * Ported from inet-tub/ns3-datacenter (NSDI'22).
+ *********************/
+void RdmaHw::HandleAckPower(Ptr<RdmaQueuePair> qp, Ptr<Packet> p, CustomHeader &ch) {
+    uint64_t ack_seq = ch.ack.seq;
+    if (ack_seq > qp->power.m_lastUpdateSeq) {
+        UpdateRatePower(qp, p, ch, false);
+    } else {
+        FastReactPower(qp, p, ch);
+    }
+}
+
+void RdmaHw::UpdateRatePower(Ptr<RdmaQueuePair> qp, Ptr<Packet> p, CustomHeader &ch,
+                             bool fast_react) {
+    const uint64_t next_seq = qp->snd_nxt;
+    const uint64_t now_ns = Simulator::Now().GetNanoSeconds();
+    const bool delay_mode = (m_cc_mode == CC_MODE_POWERTCP_DELAY);
+
+    if (delay_mode) {
+        double prevRtt = static_cast<double>(qp->m_baseRtt);
+        std::map<uint64_t, uint64_t>::iterator it = qp->power.sent_time_ns.find(ch.ack.seq);
+        if (it != qp->power.sent_time_ns.end() && now_ns >= it->second) {
+            uint64_t rtt_ns = now_ns - it->second;
+            prevRtt = static_cast<double>(rtt_ns);
+            if (rtt_ns > 0 && (qp->m_baseRtt == 0 || rtt_ns < qp->m_baseRtt)) {
+                qp->m_baseRtt = rtt_ns;
+            }
+        }
+        qp->power.sent_time_ns.erase(qp->power.sent_time_ns.begin(),
+                                     qp->power.sent_time_ns.upper_bound(ch.ack.seq));
+
+        if (!qp->power.sampled) {
+            qp->power.prevRtt = prevRtt;
+            qp->power.prevCompletion = static_cast<double>(now_ns);
+            qp->power.sampled = true;
+            qp->power.m_lastUpdateSeq = next_seq;
+            return;
+        }
+
+        double dt_ns = static_cast<double>(now_ns) - qp->power.prevCompletion;
+        bool updated_any = false;
+        DataRate new_rate = qp->power.m_curRate;
+        if (dt_ns > 0.0 && qp->m_baseRtt > 0) {
+            double A = (prevRtt - qp->power.prevRtt) / dt_ns + 1.0;
+            if (A < 0.5) A = 0.5;
+            double U = (A * prevRtt) / (1.05 * static_cast<double>(qp->m_baseRtt));
+            uint64_t dt = static_cast<uint64_t>(dt_ns);
+            if (dt > qp->m_baseRtt) dt = qp->m_baseRtt;
+            if (U < 0.0 || !std::isfinite(U)) U = qp->power.u;
+            qp->power.u =
+                (qp->power.u * static_cast<double>(qp->m_baseRtt - dt) +
+                 U * static_cast<double>(dt)) /
+                static_cast<double>(qp->m_baseRtt);
+            double max_c = qp->power.u;
+            if (max_c > 0.0 && std::isfinite(max_c)) {
+                double gamma = m_powerTcpGamma >= 0.0 ? m_powerTcpGamma : 0.7;
+                double cur_bps = static_cast<double>(qp->power.m_curRate.GetBitRate());
+                double ai_bps = static_cast<double>(m_powerTcpAi.GetBitRate());
+                double new_bps = gamma * (cur_bps / max_c + ai_bps) + (1.0 - gamma) * cur_bps;
+                double min_bps = static_cast<double>(m_minRate.GetBitRate());
+                double max_bps = static_cast<double>(qp->m_max_rate.GetBitRate());
+                if (new_bps < min_bps) new_bps = min_bps;
+                if (new_bps > max_bps) new_bps = max_bps;
+                new_rate = DataRate(static_cast<uint64_t>(new_bps));
+                updated_any = true;
+            }
+        }
+        qp->power.prevRtt = prevRtt;
+        qp->power.prevCompletion = static_cast<double>(now_ns);
+        if (updated_any) {
+            ChangeRate(qp, new_rate);
+            if (!fast_react) qp->power.m_curRate = new_rate;
+        }
+        if (!fast_react && next_seq > qp->power.m_lastUpdateSeq) {
+            qp->power.m_lastUpdateSeq = next_seq;
+        }
+        return;
+    }
+
+    // INT-based PowerTCP
+    IntHeader &ih = ch.ack.ih;
+    const uint16_t nhop = ih.GetHopCount();
+    if (nhop == 0 || nhop > IntHeader::maxHop) {
+        return;
+    }
+    if (!qp->power.sampled) {
+        for (uint32_t i = 0; i < nhop; i++) {
+            qp->power.hop[i] = ih.hop[i];
+        }
+        qp->power.sampled = true;
+        qp->power.m_lastUpdateSeq = next_seq;
+        return;
+    }
+
+    double U = 0.0;
+    uint64_t dt = 0;
+    bool updated_any = false;
+    const double base_rtt_s = static_cast<double>(qp->m_baseRtt) * 1e-9;
+    for (uint32_t i = 0; i < nhop; i++) {
+        if (m_sampleFeedback && ih.hop[i].GetQlen() == 0 && fast_react) {
+            continue;
+        }
+        const uint64_t tau = ih.hop[i].GetTimeDelta(qp->power.hop[i]);
+        if (tau == 0) {
+            qp->power.hop[i] = ih.hop[i];
+            continue;
+        }
+        const double duration = static_cast<double>(tau) * 1e-9;
+        const double rxRate =
+            static_cast<double>(ih.hop[i].GetBytesDelta(qp->power.hop[i])) * 8.0 / duration;
+        const double lineRate = static_cast<double>(ih.hop[i].GetLineRate());
+        if (lineRate > 0.0 && base_rtt_s > 0.0) {
+            double A = rxRate;
+            if (A < lineRate * 0.5) A = lineRate * 0.5;
+            // Power = (Arrival rate) * (queue length + bandwidth * baseRtt)
+            const double power =
+                A * (static_cast<double>(ih.hop[i].GetQlen()) * 8.0 + lineRate * base_rtt_s);
+            const double u = power / (lineRate * (lineRate * base_rtt_s));
+            updated_any = true;
+            if (u > U) {
+                U = u;
+                dt = tau;
+            }
+        }
+        qp->power.hop[i] = ih.hop[i];
+    }
+
+    DataRate new_rate = qp->power.m_curRate;
+    bool rate_valid = false;
+    if (updated_any && qp->m_baseRtt > 0) {
+        if (dt > qp->m_baseRtt) dt = qp->m_baseRtt;
+        if (U < 0.0 || !std::isfinite(U)) U = qp->power.u;
+        qp->power.u =
+            (qp->power.u * static_cast<double>(qp->m_baseRtt - dt) +
+             U * static_cast<double>(dt)) /
+            static_cast<double>(qp->m_baseRtt);
+        double max_c = qp->power.u / m_targetUtil;
+        if (max_c > 0.0 && std::isfinite(max_c)) {
+            double gamma = m_powerTcpGamma >= 0.0 ? m_powerTcpGamma : 0.9;
+            double cur_bps = static_cast<double>(qp->power.m_curRate.GetBitRate());
+            double ai_bps = static_cast<double>(m_powerTcpAi.GetBitRate());
+            double new_bps = gamma * (cur_bps / max_c + ai_bps) + (1.0 - gamma) * cur_bps;
+            double min_bps = static_cast<double>(m_minRate.GetBitRate());
+            double max_bps = static_cast<double>(qp->m_max_rate.GetBitRate());
+            if (new_bps < min_bps) new_bps = min_bps;
+            if (new_bps > max_bps) new_bps = max_bps;
+            new_rate = DataRate(static_cast<uint64_t>(new_bps));
+            rate_valid = true;
+        }
+    }
+
+    if (rate_valid) {
+        ChangeRate(qp, new_rate);
+        if (!fast_react) {
+            qp->power.m_curRate = new_rate;
+        }
+    }
+    if (!fast_react && next_seq > qp->power.m_lastUpdateSeq) {
+        qp->power.m_lastUpdateSeq = next_seq;
+    }
+}
+
+void RdmaHw::FastReactPower(Ptr<RdmaQueuePair> qp, Ptr<Packet> p, CustomHeader &ch) {
+    if (m_fast_react) UpdateRatePower(qp, p, ch, true);
 }
 
 }  // namespace ns3
