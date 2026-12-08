@@ -21,3 +21,6 @@ __pycache__
 
 # Deterministically frozen Phase C-0 inputs
 /config/v5/phase_c0_scaling/
+
+# Deterministically frozen Phase C-0b inputs
+/config/v5/phase_c0b_decoupled/
