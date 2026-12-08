@@ -1,0 +1,28 @@
+{
+  "experiment_id": "cc_powertcp_fidelity",
+  "regression_anchor": {
+    "fct_sha256": "df2f744aeeab082b36c4cd4f456e7f9a682ef34296227ccb261e50499c00ca3f",
+    "run_id": "hrlb-v5b-a2a-CCstar-Rel-Lane-cold1-seed1-v5_local_depth_final"
+  },
+  "topology": {
+    "name": "leaf_spine_16_100G_OS2",
+    "sha256": "98b254ee941de2bc1c5a0cf2bb3898a4e3bf8d229650e06d64b01cd224808052"
+  },
+  "traces": {
+    "incast_4to1.flow.txt": {
+      "flow_count": 4,
+      "relative_path": "config/v5/cc_powertcp_fidelity/incast_4to1.flow.txt",
+      "sha256": "0e6e18485ea71d7e65b8b36459204fd124353b8deb1831ddb00e03b0f5c2ec41"
+    },
+    "single_10mb.flow.txt": {
+      "flow_count": 1,
+      "relative_path": "config/v5/cc_powertcp_fidelity/single_10mb.flow.txt",
+      "sha256": "7bb0a3f2cc3dac84be4a2e63348fc8990002736c32ca39f810b732415170e2ea"
+    },
+    "step_fairness.flow.txt": {
+      "flow_count": 4,
+      "relative_path": "config/v5/cc_powertcp_fidelity/step_fairness.flow.txt",
+      "sha256": "6cf2d83b56ed500a8d09569ce6424f56b95db8b53a9f4e607b1c74a1e30fbe2a"
+    }
+  }
+}
